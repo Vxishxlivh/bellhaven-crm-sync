@@ -1,0 +1,4 @@
+# Alternative to GitHub Actions: run on the same host as the review app so they
+# share state/bellhaven_sync.db. flock prevents overlapping runs.
+# m  h  dom mon dow  command
+17 4  *   *   *    cd /opt/bellhaven-sync && /usr/bin/flock -n /tmp/bellhaven-sync.lock .venv/bin/python -m bellhaven_sync run >> logs/sync.log 2>&1

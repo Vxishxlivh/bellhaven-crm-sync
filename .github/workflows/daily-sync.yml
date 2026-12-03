@@ -1,0 +1,51 @@
+# Daily Bellhaven -> CRM reconciliation.
+# Runs the pipeline only (scrape + match + queue). It never writes to the CRM:
+# writes happen when a reviewer approves items in the review app.
+#
+# State (proposals + decisions) must persist between runs so decided items are
+# never re-proposed. Here it rides in the Actions cache; in production point
+# STATE_DB at a shared database / volume that the review app also uses.
+name: daily-bellhaven-sync
+
+on:
+  schedule:
+    - cron: "17 12 * * *"   # 12:17 UTC daily (~4-5am Pacific), off the top of the hour
+  workflow_dispatch: {}
+
+concurrency:
+  group: bellhaven-sync      # never two runs at once
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CRM_TOKEN: ${{ secrets.CRM_TOKEN }}
+      SITE_URL: https://analyst-assessment-production.up.railway.app
+      CRM_API_BASE: https://analyst-assessment-production.up.railway.app/api/v1
+      STATE_DB: state/bellhaven_sync.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: bellhaven-state-${{ github.run_id }}
+          restore-keys: bellhaven-state-
+      - name: Run pipeline
+        run: python -m bellhaven_sync run
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: bellhaven-state-${{ github.run_id }}
+      - name: Queue summary
+        run: python -m bellhaven_sync status >> "$GITHUB_STEP_SUMMARY"
